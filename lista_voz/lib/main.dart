@@ -42,6 +42,8 @@ class _PantallaListaState extends State<PantallaLista> {
   String _motivoNoDisponible = '';
   String _transcripcion = '';
   String _ultimaOrden = '—';
+  bool _ttsDisponible = false;
+  String _ultimaRespuesta = '';
 
   // Ampliación: idiomas de reconocimiento.
   List<LocaleName> _idiomas = [];
@@ -74,7 +76,7 @@ class _PantallaListaState extends State<PantallaLista> {
         _idioma = sistema?.localeId ?? idiomas.first.localeId;
       }
     }
-    await _configurarTts();
+    _ttsDisponible = await _configurarTts();
 
     if (!mounted) return;
     setState(() {
@@ -88,10 +90,16 @@ class _PantallaListaState extends State<PantallaLista> {
     });
   }
 
-  Future<void> _configurarTts() async {
-    // flutter_tts usa guion (es-ES); speech_to_text usa guion bajo (es_ES).
-    await _tts.setLanguage(_idioma.replaceAll('_', '-'));
-    await _tts.setSpeechRate(0.5);
+  /// Configura la síntesis de voz. Devuelve false si no hay motor de voz.
+  Future<bool> _configurarTts() async {
+    try {
+      // flutter_tts usa guion (es-ES); speech_to_text usa guion bajo (es_ES).
+      await _tts.setLanguage(_idioma.replaceAll('_', '-'));
+      await _tts.setSpeechRate(0.5);
+      return true;
+    } catch (_) {
+      return false;
+    }
   }
 
   void _alCambiarEstado(String estado) {
@@ -104,7 +112,9 @@ class _PantallaListaState extends State<PantallaLista> {
     setState(() => _escuchando = false);
     if (error.errorMsg == 'error_no_match' ||
         error.errorMsg == 'error_speech_timeout') {
-      _mostrarAviso('No he oído ninguna orden. Di «ayuda» para oír las órdenes.');
+      _mostrarAviso(
+        'No he oído ninguna orden. Di «ayuda» para oír las órdenes.',
+      );
     }
   }
 
@@ -113,7 +123,7 @@ class _PantallaListaState extends State<PantallaLista> {
       await _voz.stop();
       return;
     }
-    await _tts.stop();
+    if (_ttsDisponible) await _tts.stop(); // que no se oiga a sí misma
     setState(() => _transcripcion = '');
     await _voz.listen(
       onResult: _alReconocer,
@@ -137,7 +147,8 @@ class _PantallaListaState extends State<PantallaLista> {
     if (comando == Comando.desconocido) {
       setState(() => _ultimaOrden = 'desconocida');
       final oido = texto.trim().isEmpty ? '(nada)' : texto;
-      final mensaje = 'No he entendido «$oido». Di «ayuda» para oír las órdenes';
+      final mensaje =
+          'No he entendido «$oido». Di «ayuda» para oír las órdenes';
       _mostrarAviso(mensaje);
       _decir('No he entendido. Di ayuda para oír las órdenes');
       return;
@@ -171,13 +182,20 @@ class _PantallaListaState extends State<PantallaLista> {
       case Comando.desconocido:
         return;
     }
-    setState(() => _ultimaOrden = comando.name);
+    setState(() => _ultimaOrden = comando.etiqueta);
     _decir(respuesta);
   }
 
+  /// Responde en voz alta y también en pantalla (por si no hay sonido).
   Future<void> _decir(String texto) async {
-    await _tts.stop(); // corta la frase anterior si aún se está leyendo
-    await _tts.speak(texto);
+    setState(() => _ultimaRespuesta = texto);
+    if (!_ttsDisponible) return;
+    try {
+      await _tts.stop(); // corta la frase anterior si aún se está leyendo
+      await _tts.speak(texto);
+    } catch (_) {
+      _ttsDisponible = false;
+    }
   }
 
   void _mostrarAviso(String texto) {
@@ -189,14 +207,14 @@ class _PantallaListaState extends State<PantallaLista> {
   Future<void> _cambiarIdioma(String? idioma) async {
     if (idioma == null) return;
     setState(() => _idioma = idioma);
-    await _configurarTts();
+    _ttsDisponible = await _configurarTts();
   }
 
   @override
   void dispose() {
-    _voz.stop();
+    // Libera el micrófono y el motor de voz.
     _voz.cancel();
-    _tts.stop();
+    if (_ttsDisponible) _tts.stop();
     super.dispose();
   }
 
@@ -239,6 +257,7 @@ class _PantallaListaState extends State<PantallaLista> {
             motivo: _motivoNoDisponible,
             transcripcion: _transcripcion,
             ultimaOrden: _ultimaOrden,
+            respuesta: _ultimaRespuesta,
           ),
           const Divider(height: 1),
           Expanded(
@@ -329,6 +348,7 @@ class _PanelVoz extends StatelessWidget {
     required this.motivo,
     required this.transcripcion,
     required this.ultimaOrden,
+    required this.respuesta,
   });
 
   final bool iniciando;
@@ -337,6 +357,7 @@ class _PanelVoz extends StatelessWidget {
   final String motivo;
   final String transcripcion;
   final String ultimaOrden;
+  final String respuesta;
 
   @override
   Widget build(BuildContext context) {
@@ -369,6 +390,13 @@ class _PanelVoz extends StatelessWidget {
           ),
           const SizedBox(height: 4),
           Text('Última orden: $ultimaOrden', style: tema.textTheme.bodySmall),
+          if (respuesta.isNotEmpty)
+            Text(
+              'Respuesta: $respuesta',
+              style: tema.textTheme.bodySmall?.copyWith(
+                color: tema.colorScheme.primary,
+              ),
+            ),
         ],
       ),
     );

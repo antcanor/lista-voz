@@ -34,8 +34,10 @@ void main() {
 
     test('reconoce la orden dentro de una frase', () {
       expect(interpretarComando('por favor añade uno'), Comando.anadir);
-      expect(interpretarComando('quiero que borres... no, quita el último'),
-          Comando.borrar);
+      expect(
+        interpretarComando('quiero que borres... no, quita el último'),
+        Comando.borrar,
+      );
       expect(interpretarComando('¿Cuántos elementos hay?'), Comando.leer);
     });
 

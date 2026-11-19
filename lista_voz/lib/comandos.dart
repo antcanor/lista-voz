@@ -46,3 +46,14 @@ Comando interpretarComando(String texto) {
   }
   return Comando.desconocido;
 }
+
+/// Nombre de cada orden para mostrarlo en pantalla.
+extension EtiquetaComando on Comando {
+  String get etiqueta => switch (this) {
+    Comando.anadir => 'añadir',
+    Comando.borrar => 'borrar',
+    Comando.leer => 'leer',
+    Comando.ayuda => 'ayuda',
+    Comando.desconocido => 'desconocida',
+  };
+}
