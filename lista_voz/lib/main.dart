@@ -1,121 +1,375 @@
 import 'package:material_ui/material_ui.dart';
+import 'package:flutter_tts/flutter_tts.dart';
+import 'package:speech_to_text/speech_recognition_error.dart';
+import 'package:speech_to_text/speech_recognition_result.dart';
+import 'package:speech_to_text/speech_to_text.dart';
 
-void main() {
-  runApp(const MyApp());
-}
+import 'comandos.dart';
 
-class MyApp extends StatelessWidget {
-  const MyApp({super.key});
+void main() => runApp(const ListaVozApp());
 
-  // This widget is the root of your application.
+class ListaVozApp extends StatelessWidget {
+  const ListaVozApp({super.key});
+
   @override
   Widget build(BuildContext context) {
     return MaterialApp(
-      title: 'Flutter Demo',
-      theme: ThemeData(
-        // This is the theme of your application.
-        //
-        // TRY THIS: Try running your application with "flutter run". You'll see
-        // the application has a purple toolbar. Then, without quitting the app,
-        // try changing the seedColor in the colorScheme below to Colors.green
-        // and then invoke "hot reload" (save your changes or press the "hot
-        // reload" button in a Flutter-supported IDE, or press "r" if you used
-        // the command line to start the app).
-        //
-        // Notice that the counter didn't reset back to zero; the application
-        // state is not lost during the reload. To reset the state, use hot
-        // restart instead.
-        //
-        // This works for code too, not just values: Most code changes can be
-        // tested with just a hot reload.
-        colorScheme: .fromSeed(seedColor: Colors.deepPurple),
-      ),
-      home: const MyHomePage(title: 'Flutter Demo Home Page'),
+      title: 'Lista por voz',
+      debugShowCheckedModeBanner: false,
+      theme: ThemeData(colorSchemeSeed: Colors.indigo, useMaterial3: true),
+      home: const PantallaLista(),
     );
   }
 }
 
-class MyHomePage extends StatefulWidget {
-  const MyHomePage({super.key, required this.title});
-
-  // This widget is the home page of your application. It is stateful, meaning
-  // that it has a State object (defined below) that contains fields that affect
-  // how it looks.
-
-  // This class is the configuration for the state. It holds the values (in this
-  // case the title) provided by the parent (in this case the App widget) and
-  // used by the build method of the State. Fields in a Widget subclass are
-  // always marked "final".
-
-  final String title;
+class PantallaLista extends StatefulWidget {
+  const PantallaLista({super.key});
 
   @override
-  State<MyHomePage> createState() => _MyHomePageState();
+  State<PantallaLista> createState() => _PantallaListaState();
 }
 
-class _MyHomePageState extends State<MyHomePage> {
-  int _counter = 0;
+class _PantallaListaState extends State<PantallaLista> {
+  final SpeechToText _voz = SpeechToText();
+  final FlutterTts _tts = FlutterTts();
 
-  void _incrementCounter() {
+  final List<String> _elementos = [];
+  int _contador = 0;
+
+  bool _disponible = false;
+  bool _iniciando = true;
+  bool _escuchando = false;
+  String _motivoNoDisponible = '';
+  String _transcripcion = '';
+  String _ultimaOrden = '—';
+
+  // Ampliación: idiomas de reconocimiento.
+  List<LocaleName> _idiomas = [];
+  String _idioma = 'es_ES';
+
+  @override
+  void initState() {
+    super.initState();
+    _iniciarVoz();
+  }
+
+  Future<void> _iniciarVoz() async {
+    bool disponible = false;
+    try {
+      // Pide el permiso de micrófono; devuelve false sin permiso o sin servicio.
+      disponible = await _voz.initialize(
+        onStatus: _alCambiarEstado,
+        onError: _alFallar,
+      );
+    } catch (_) {
+      disponible = false;
+    }
+
+    List<LocaleName> idiomas = [];
+    if (disponible) {
+      idiomas = await _voz.locales();
+      final hayEspanol = idiomas.any((l) => l.localeId == 'es_ES');
+      if (!hayEspanol && idiomas.isNotEmpty) {
+        final sistema = await _voz.systemLocale();
+        _idioma = sistema?.localeId ?? idiomas.first.localeId;
+      }
+    }
+    await _configurarTts();
+
+    if (!mounted) return;
     setState(() {
-      // This call to setState tells the Flutter framework that something has
-      // changed in this State, which causes it to rerun the build method below
-      // so that the display can reflect the updated values. If we changed
-      // _counter without calling setState(), then the build method would not be
-      // called again, and so nothing would appear to happen.
-      _counter++;
+      _disponible = disponible;
+      _idiomas = idiomas;
+      _iniciando = false;
+      _motivoNoDisponible = disponible
+          ? ''
+          : 'Voz no disponible: falta el permiso de micrófono o el servicio '
+                'de reconocimiento. Puedes usar los botones.';
     });
+  }
+
+  Future<void> _configurarTts() async {
+    // flutter_tts usa guion (es-ES); speech_to_text usa guion bajo (es_ES).
+    await _tts.setLanguage(_idioma.replaceAll('_', '-'));
+    await _tts.setSpeechRate(0.5);
+  }
+
+  void _alCambiarEstado(String estado) {
+    if (!mounted) return;
+    setState(() => _escuchando = estado == SpeechToText.listeningStatus);
+  }
+
+  void _alFallar(SpeechRecognitionError error) {
+    if (!mounted) return;
+    setState(() => _escuchando = false);
+    if (error.errorMsg == 'error_no_match' ||
+        error.errorMsg == 'error_speech_timeout') {
+      _mostrarAviso('No he oído ninguna orden. Di «ayuda» para oír las órdenes.');
+    }
+  }
+
+  Future<void> _alternarEscucha() async {
+    if (_escuchando) {
+      await _voz.stop();
+      return;
+    }
+    await _tts.stop();
+    setState(() => _transcripcion = '');
+    await _voz.listen(
+      onResult: _alReconocer,
+      listenOptions: SpeechListenOptions(
+        localeId: _idioma,
+        listenFor: const Duration(seconds: 5), // escucha como máximo 5 s
+        partialResults: true, // transcripción mientras se habla
+        cancelOnError: true,
+      ),
+    );
+  }
+
+  void _alReconocer(SpeechRecognitionResult resultado) {
+    setState(() => _transcripcion = resultado.recognizedWords);
+    // Solo se actúa con el resultado final; con los parciales se repetiría.
+    if (resultado.finalResult) _ejecutarTexto(resultado.recognizedWords);
+  }
+
+  void _ejecutarTexto(String texto) {
+    final comando = interpretarComando(texto);
+    if (comando == Comando.desconocido) {
+      setState(() => _ultimaOrden = 'desconocida');
+      final oido = texto.trim().isEmpty ? '(nada)' : texto;
+      final mensaje = 'No he entendido «$oido». Di «ayuda» para oír las órdenes';
+      _mostrarAviso(mensaje);
+      _decir('No he entendido. Di ayuda para oír las órdenes');
+      return;
+    }
+    _ejecutar(comando);
+  }
+
+  void _ejecutar(Comando comando) {
+    String respuesta;
+    switch (comando) {
+      case Comando.anadir:
+        _contador++;
+        setState(() => _elementos.add('Elemento $_contador'));
+        respuesta = 'Añadido el elemento $_contador';
+      case Comando.borrar:
+        if (_elementos.isEmpty) {
+          respuesta = 'La lista está vacía';
+        } else {
+          final borrado = _elementos.last;
+          setState(() => _elementos.removeLast());
+          respuesta = 'Borrado el ${borrado.toLowerCase()}';
+        }
+      case Comando.leer:
+        respuesta = switch (_elementos.length) {
+          0 => 'La lista está vacía',
+          1 => 'Hay 1 elemento',
+          final n => 'Hay $n elementos',
+        };
+      case Comando.ayuda:
+        respuesta = 'Puedes decir: añadir, borrar, leer o ayuda';
+      case Comando.desconocido:
+        return;
+    }
+    setState(() => _ultimaOrden = comando.name);
+    _decir(respuesta);
+  }
+
+  Future<void> _decir(String texto) async {
+    await _tts.stop(); // corta la frase anterior si aún se está leyendo
+    await _tts.speak(texto);
+  }
+
+  void _mostrarAviso(String texto) {
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(SnackBar(content: Text(texto)));
+  }
+
+  Future<void> _cambiarIdioma(String? idioma) async {
+    if (idioma == null) return;
+    setState(() => _idioma = idioma);
+    await _configurarTts();
+  }
+
+  @override
+  void dispose() {
+    _voz.stop();
+    _voz.cancel();
+    _tts.stop();
+    super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
-    // This method is rerun every time setState is called, for instance as done
-    // by the _incrementCounter method above.
-    //
-    // The Flutter framework has been optimized to make rerunning build methods
-    // fast, so that you can just rebuild anything that needs updating rather
-    // than having to individually change instances of widgets.
+    final colores = Theme.of(context).colorScheme;
+
     return Scaffold(
       appBar: AppBar(
-        // TRY THIS: Try changing the color here to a specific color (to
-        // Colors.amber, perhaps?) and trigger a hot reload to see the AppBar
-        // change color while the other colors stay the same.
-        backgroundColor: Theme.of(context).colorScheme.inversePrimary,
-        // Here we take the value from the MyHomePage object that was created by
-        // the App.build method, and use it to set our appbar title.
-        title: Text(widget.title),
+        title: const Text('Lista por voz'),
+        actions: [
+          IconButton(
+            tooltip: 'Ayuda: órdenes disponibles',
+            icon: const Icon(Icons.help_outline),
+            onPressed: () => _ejecutar(Comando.ayuda),
+          ),
+        ],
       ),
-      body: Center(
-        // Center is a layout widget. It takes a single child and positions it
-        // in the middle of the parent.
-        child: Column(
-          // Column is also a layout widget. It takes a list of children and
-          // arranges them vertically. By default, it sizes itself to fit its
-          // children horizontally, and tries to be as tall as its parent.
-          //
-          // Column has various properties to control how it sizes itself and
-          // how it positions its children. Here we use mainAxisAlignment to
-          // center the children vertically; the main axis here is the vertical
-          // axis because Columns are vertical (the cross axis would be
-          // horizontal).
-          //
-          // TRY THIS: Invoke "debug painting" (choose the "Toggle Debug Paint"
-          // action in the IDE, or press "p" in the console), to see the
-          // wireframe for each widget.
-          mainAxisAlignment: .center,
-          children: [
-            const Text('You have pushed the button this many times:'),
-            Text(
-              '$_counter',
-              style: Theme.of(context).textTheme.headlineMedium,
+      body: Column(
+        children: [
+          if (_idiomas.isNotEmpty)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
+              child: DropdownMenu<String>(
+                initialSelection: _idioma,
+                label: const Text('Idioma'),
+                leadingIcon: const Icon(Icons.language),
+                expandedInsets: EdgeInsets.zero,
+                onSelected: _cambiarIdioma,
+                dropdownMenuEntries: [
+                  for (final l in _idiomas)
+                    DropdownMenuEntry(value: l.localeId, label: l.name),
+                ],
+              ),
             ),
-          ],
+          _PanelVoz(
+            iniciando: _iniciando,
+            disponible: _disponible,
+            escuchando: _escuchando,
+            motivo: _motivoNoDisponible,
+            transcripcion: _transcripcion,
+            ultimaOrden: _ultimaOrden,
+          ),
+          const Divider(height: 1),
+          Expanded(
+            child: _elementos.isEmpty
+                ? const Center(child: Text('La lista está vacía'))
+                : ListView.builder(
+                    itemCount: _elementos.length,
+                    itemBuilder: (context, i) => ListTile(
+                      leading: CircleAvatar(child: Text('${i + 1}')),
+                      title: Text(_elementos[i]),
+                    ),
+                  ),
+          ),
+          SafeArea(
+            top: false,
+            child: Padding(
+              padding: const EdgeInsets.all(12),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: FilledButton.icon(
+                      onPressed: () => _ejecutar(Comando.anadir),
+                      icon: const Icon(Icons.add),
+                      label: const Text('Añadir'),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: FilledButton.tonalIcon(
+                      onPressed: () => _ejecutar(Comando.borrar),
+                      icon: const Icon(Icons.delete_outline),
+                      label: const Text('Borrar'),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: OutlinedButton.icon(
+                      onPressed: () => _ejecutar(Comando.leer),
+                      icon: const Icon(Icons.volume_up_outlined),
+                      label: const Text('Leer'),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ],
+      ),
+      floatingActionButtonLocation: FloatingActionButtonLocation.endFloat,
+      floatingActionButton: Padding(
+        padding: const EdgeInsets.only(bottom: 64),
+        child: FloatingActionButton.large(
+          tooltip: !_disponible
+              ? 'Micrófono no disponible'
+              : _escuchando
+              ? 'Dejar de escuchar'
+              : 'Pulsa y di una orden',
+          backgroundColor: !_disponible
+              ? colores.surfaceContainerHighest
+              : _escuchando
+              ? colores.error
+              : colores.primaryContainer,
+          foregroundColor: !_disponible
+              ? colores.outline
+              : _escuchando
+              ? colores.onError
+              : colores.onPrimaryContainer,
+          onPressed: _disponible ? _alternarEscucha : null,
+          child: Icon(
+            !_disponible
+                ? Icons.mic_off
+                : _escuchando
+                ? Icons.graphic_eq
+                : Icons.mic,
+          ),
         ),
       ),
-      floatingActionButton: FloatingActionButton(
-        onPressed: _incrementCounter,
-        tooltip: 'Increment',
-        child: const Icon(Icons.add),
+    );
+  }
+}
+
+/// Muestra el estado del micrófono, la transcripción y la última orden.
+class _PanelVoz extends StatelessWidget {
+  const _PanelVoz({
+    required this.iniciando,
+    required this.disponible,
+    required this.escuchando,
+    required this.motivo,
+    required this.transcripcion,
+    required this.ultimaOrden,
+  });
+
+  final bool iniciando;
+  final bool disponible;
+  final bool escuchando;
+  final String motivo;
+  final String transcripcion;
+  final String ultimaOrden;
+
+  @override
+  Widget build(BuildContext context) {
+    final tema = Theme.of(context);
+    final estado = iniciando
+        ? 'Preparando el reconocimiento de voz…'
+        : !disponible
+        ? motivo
+        : escuchando
+        ? 'Escuchando…'
+        : 'Pulsa el micrófono y di una orden';
+
+    return Padding(
+      padding: const EdgeInsets.all(16),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            estado,
+            style: tema.textTheme.bodyMedium?.copyWith(
+              color: disponible || iniciando
+                  ? tema.colorScheme.onSurfaceVariant
+                  : tema.colorScheme.error,
+            ),
+          ),
+          const SizedBox(height: 8),
+          Text(
+            transcripcion.isEmpty ? '…' : '«$transcripcion»',
+            style: tema.textTheme.titleLarge,
+          ),
+          const SizedBox(height: 4),
+          Text('Última orden: $ultimaOrden', style: tema.textTheme.bodySmall),
+        ],
       ),
     );
   }
