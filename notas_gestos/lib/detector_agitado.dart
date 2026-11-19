@@ -5,10 +5,7 @@ import 'dart:math';
 /// Es Dart puro: recibe el instante de cada lectura como parámetro para
 /// poder probar la pausa sin esperar de verdad.
 class DetectorAgitado {
-  DetectorAgitado({
-    this.umbral = 15,
-    this.pausa = const Duration(seconds: 1),
-  });
+  DetectorAgitado({this.umbral = 15, this.pausa = const Duration(seconds: 1)});
 
   /// Aceleración mínima (m/s²) que cuenta como sacudida.
   final double umbral;

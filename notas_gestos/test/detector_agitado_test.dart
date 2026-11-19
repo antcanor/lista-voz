@@ -35,8 +35,10 @@ void main() {
     test('detecta otra sacudida pasada la pausa', () {
       final detector = DetectorAgitado();
       expect(detector.procesar(20, 0, 0, t0), isTrue);
-      expect(detector.procesar(20, 0, 0, t0.add(const Duration(seconds: 1))),
-          isTrue);
+      expect(
+        detector.procesar(20, 0, 0, t0.add(const Duration(seconds: 1))),
+        isTrue,
+      );
     });
 
     test('respeta un umbral y una pausa personalizados', () {
