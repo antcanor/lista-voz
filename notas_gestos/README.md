@@ -78,6 +78,3 @@ dos condiciones, y la app cumple ambas:
    cancelan la suscripción al sensor. Un icono en la `AppBar` indica si el
    gesto está activo.
 
-## Capturas
-
-<!-- Añade aquí la captura del móvil o del emulador funcionando -->
