@@ -73,6 +73,3 @@ tener descargado el idioma.
 Además, si la orden no se entiende, un `SnackBar` muestra lo que se ha oído y
 recuerda que se puede decir «ayuda».
 
-## Capturas
-
-<!-- Añade aquí la captura del móvil o del emulador funcionando -->
